@@ -11,6 +11,8 @@
    the AOSP-based gmscompat forks (no GitHub parent) need a manual rebase.
 5. One issue per problem (label `sync-conflict`), updated on repeat,
    closed automatically once the problem is gone. Job summary table.
+6. Forks listed in extra-repos.xml (non-LineageOS parent) are synced from
+   the parent branch given there.
 """
 import base64
 import json
@@ -31,6 +33,28 @@ DRY_RUN = os.environ.get("DRY_RUN", "false") == "true"
 DO_GMS = os.environ.get("SYNC_GMSCOMPAT", "true") == "true"
 SELF_REPO = os.environ["GITHUB_REPOSITORY"]
 LABEL = "sync-conflict"
+
+# Forks whose parent is not LineageOS, from extra-repos.xml:
+# {repo: {our branch: parent branch}}.
+EXTRA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "extra-repos.xml")
+
+
+def load_extra(path=EXTRA_FILE):
+    extra = {}
+    if not os.path.exists(path):
+        return extra
+    for p in ET.parse(path).getroot().findall("project"):
+        name, branch = p.get("name", ""), p.get("revision", "")
+        if not name or not branch:
+            sys.exit(f"{path}: <project> needs name and revision: {ET.tostring(p).decode().strip()}")
+        repo = name.split("/", 1)[1] if name.startswith(f"{OWNER}/") else name
+        branch = branch.replace("refs/heads/", "")
+        up = (p.get("upstream") or branch).replace("refs/heads/", "")
+        extra.setdefault(repo, {})[branch] = up
+    return extra
+
+
+EXTRA = load_extra()
 
 FORK_TOKEN = os.environ["FORK_SYNC_TOKEN"]
 ISSUE_TOKEN = os.environ["GITHUB_TOKEN"]
@@ -228,6 +252,64 @@ def sync_upstream(repo, parent, branch):
     return "error", f"{st} {js.get('message', '')}"
 
 
+def sync_from_parent_branch(repo, parent, up_branch, branch):
+    """Merge parent's `up_branch` into our `branch` (names differ, so
+    merge-upstream can't be used). The parent commit is reachable from the
+    fork network, so it is pinned by a temporary branch and merged server-side."""
+    title = f"{repo}: {branch} conflicts with {parent}:{up_branch}"
+    po, pr = parent.split("/")
+    cmp = compare(repo, branch, f"{po}:{pr}:{up_branch}")
+    if cmp is None:
+        return "error", f"compare with {parent}:{up_branch} failed"
+    pending = cmp["ahead_by"]
+    if pending == 0:
+        resolve_problem(title)
+        return "up to date", f"from {up_branch}"
+    if DRY_RUN:
+        return "dry-run", f"behind {up_branch} by {pending}"
+    st, js = api("GET", f"repos/{parent}/branches/{up_branch}")
+    if st != 200:
+        return "error", f"{parent}:{up_branch} lookup {st}"
+    sha = js["commit"]["sha"]
+    tmp = f"fork-sync/{up_branch}"
+    st, js = api(
+        "POST", f"repos/{OWNER}/{repo}/git/refs",
+        body={"ref": f"refs/heads/{tmp}", "sha": sha},
+    )
+    if st == 422:  # left over from an interrupted run
+        st, js = api(
+            "PATCH", f"repos/{OWNER}/{repo}/git/refs/heads/{tmp}",
+            body={"sha": sha, "force": True},
+        )
+    if st not in (200, 201):
+        return "error", f"temp branch {st} {js.get('message', '')}"
+    try:
+        st, js = api(
+            "POST", f"repos/{OWNER}/{repo}/merges",
+            body={
+                "base": branch,
+                "head": tmp,
+                "commit_message": f"Merge {parent} {up_branch} into {branch}",
+            },
+        )
+    finally:
+        api("DELETE", f"repos/{OWNER}/{repo}/git/refs/heads/{tmp}")
+    if st in (201, 204):
+        resolve_problem(title)
+        return "merge", f"{pending} commits from {up_branch}"
+    if st == 409:
+        report_problem(
+            title,
+            f"Merging `{parent}` branch `{up_branch}` into `{OWNER}/{repo}` "
+            f"branch `{branch}` conflicts ({pending} commits).\n\n```\n"
+            f"git fetch https://github.com/{parent} {up_branch}\n"
+            "git merge FETCH_HEAD   # fix conflicts\n"
+            f"git push github HEAD:{branch}\n```",
+        )
+        return "CONFLICT", f"{pending} commits pending"
+    return "error", f"{st} {js.get('message', '')}"
+
+
 def sync_gmscompat(repo):
     title = f"{repo}: {BRANCH} → {GMS_BRANCH} merge conflict"
     cmp = compare(repo, GMS_BRANCH, BRANCH)
@@ -265,6 +347,8 @@ def sync_gmscompat(repo):
 
 def main():
     projects, our_tag = collect_projects()
+    for repo, branches in EXTRA.items():  # also those not in the manifest
+        projects.setdefault(repo, set()).update(branches)
     rows, failed, parents = [], False, {}
 
     for repo in sorted(projects):
@@ -280,6 +364,15 @@ def main():
 
         for branch in sorted(projects[repo]):
             if branch == GMS_BRANCH:
+                continue
+            up_branch = EXTRA.get(repo, {}).get(branch)
+            if up_branch and parent:
+                if up_branch == branch:
+                    res, note = sync_upstream(repo, parent, branch)
+                else:
+                    res, note = sync_from_parent_branch(repo, parent, up_branch, branch)
+                rows.append((repo, branch, res, note))
+                failed |= res in ("CONFLICT", "error")
                 continue
             if not parent or not parent.startswith(f"{UPSTREAM_OWNER}/"):
                 rows.append((repo, branch, "skipped", f"parent: {parent or 'none'}"))

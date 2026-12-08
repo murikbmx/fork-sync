@@ -3,6 +3,9 @@ name: Fork sync
 on:
   schedule:
     - cron: "17 3 * * *"   # daily 03:17 UTC
+  push:
+    branches: [main]
+    paths: [extra-repos.xml]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -39,8 +42,8 @@ jobs:
         env:
           FORK_SYNC_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ inputs.dry_run || 'false' }}
-          SYNC_GMSCOMPAT: ${{ inputs.gmscompat == false && 'false' || 'true' }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          SYNC_GMSCOMPAT: ${{ github.event_name != 'workflow_dispatch' || inputs.gmscompat }}
         run: python3 sync.py
 
       # GitHub disables cron workflows after 60 days without repo activity.

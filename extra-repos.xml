@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Extra murikbmx forks to sync with their GitHub parent (non-LineageOS).
+    name      fork (murikbmx/<repo>)
+    revision  our branch
+    upstream  parent branch; omit when it has the same name
+  Same name      -> GitHub "sync fork" (merge-upstream).
+  Different name -> parent branch is merged into ours (merge commit, never force).
+  The parent repo is taken from the fork itself on GitHub.
+-->
+<manifest>
+  <project name="murikbmx/android_device_xiaomi_nabu" revision="lineage-24.0" />
+  <project name="murikbmx/android_vendor_bcr" revision="17.0" />
+  <project name="murikbmx/android_vendor_partner_gms" revision="master" />
+  <project name="murikbmx/android_kernel_xiaomi_sm8150" revision="17.0-ksu" upstream="17.0" />
+  <project name="murikbmx/android_packages_apps_ColumbusService" revision="lineage-24.0" upstream="17.0" />
+</manifest>
