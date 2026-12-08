@@ -1,17 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Extra murikbmx forks to sync with their GitHub parent (non-LineageOS).
+  The only list of forks the sync job touches. Each is synced from its
+  GitHub parent (the fork's parent repo on GitHub).
     name      fork (murikbmx/<repo>)
     revision  our branch
     upstream  parent branch; omit when it has the same name
   Same name      -> GitHub "sync fork" (merge-upstream).
   Different name -> parent branch is merged into ours (merge commit, never force).
-  The parent repo is taken from the fork itself on GitHub.
+  Forks with a LineageOS parent and a gmscompat branch also get
+  lineage-24.0 merged into gmscompat.
 -->
 <manifest>
+
+  <!-- LineageOS -->
+  <project name="murikbmx/android" revision="lineage-24.0" />
+  <project name="murikbmx/android_art" revision="lineage-24.0" />
+  <project name="murikbmx/android_bionic" revision="lineage-24.0" />
+  <project name="murikbmx/android_bootable_recovery" revision="lineage-24.0" />
+  <project name="murikbmx/android_build" revision="lineage-24.0" />
+  <project name="murikbmx/android_build_soong" revision="lineage-24.0" />
+  <project name="murikbmx/android_device_google_shusky" revision="lineage-24.0" />
+  <project name="murikbmx/android_device_google_zuma" revision="lineage-24.0" />
+  <project name="murikbmx/android_device_lineage_sepolicy" revision="lineage-24.0" />
+  <project name="murikbmx/android_external_google-fonts_google-sans-flex" revision="lineage-24.0" />
+  <project name="murikbmx/android_frameworks_av" revision="lineage-24.0" />
+  <project name="murikbmx/android_frameworks_base" revision="lineage-24.0" />
+  <project name="murikbmx/android_frameworks_native" revision="lineage-24.0" />
+  <project name="murikbmx/android_frameworks_opt_telephony" revision="lineage-24.0" />
+  <project name="murikbmx/android_hardware_lineage_interfaces" revision="lineage-24.0" />
+  <project name="murikbmx/android_lineage-sdk" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_apps_Contacts" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_apps_Dialer" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_apps_Launcher3" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_apps_LineageParts" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_apps_Messaging" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_apps_Settings" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_apps_ThemePicker" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_inputmethods_LatinIME" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_modules_Bluetooth" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_modules_Connectivity" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_modules_Nfc" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_modules_Permission" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_modules_Wifi" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_overlays_Lineage" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_providers_DownloadProvider" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_providers_TelephonyProvider" revision="lineage-24.0" />
+  <project name="murikbmx/android_packages_services_Telecomm" revision="lineage-24.0" />
+  <project name="murikbmx/android_system_sepolicy" revision="lineage-24.0" />
+  <project name="murikbmx/android_vendor_lineage" revision="lineage-24.0" />
+
+  <!-- other parents -->
   <project name="murikbmx/android_device_xiaomi_nabu" revision="lineage-24.0" />
   <project name="murikbmx/android_vendor_bcr" revision="17.0" />
   <project name="murikbmx/android_vendor_partner_gms" revision="master" />
   <project name="murikbmx/android_kernel_xiaomi_sm8150" revision="17.0-ksu" upstream="17.0" />
   <project name="murikbmx/android_packages_apps_ColumbusService" revision="lineage-24.0" upstream="17.0" />
+
 </manifest>

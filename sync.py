@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""Keep murikbmx LineageOS forks in sync with upstream.
+"""Keep the murikbmx forks listed in repos.xml in sync with their parents.
 
-1. Reads the murikbmx/android manifest (default.xml + snippets/*.xml) and
-   collects every murikbmx/* project.
-2. For forks whose GitHub parent is LineageOS/*: merge-upstream on the
-   tracked branch (no force, merge commit / fast-forward only).
-3. For forks that have a `gmscompat` branch: merge lineage-24.0 into it
-   (server-side merge, 409 on conflict).
-4. Watches the AOSP tag LineageOS pins in its manifest; when it changes,
-   the AOSP-based gmscompat forks (no GitHub parent) need a manual rebase.
-5. One issue per problem (label `sync-conflict`), updated on repeat,
+1. repos.xml is the only list of forks: <project name revision [upstream]>.
+   Same branch name as the parent: merge-upstream (merge / fast-forward,
+   never force). Different name: the parent branch is merged into ours
+   server-side via a temporary branch.
+2. Forks with a LineageOS parent and a `gmscompat` branch: lineage-24.0 is
+   merged into it (server-side merge, 409 on conflict).
+3. Watches the AOSP tag LineageOS pins vs. the one in the murikbmx/android
+   manifest; when it changes, AOSP-based gmscompat forks need a manual merge.
+4. One issue per problem (label `sync-conflict`), updated on repeat,
    closed automatically once the problem is gone. Job summary table.
-6. Forks listed in extra-repos.xml (non-LineageOS parent) are synced from
-   the parent branch given there.
 """
 import base64
 import json
@@ -34,15 +32,12 @@ DO_GMS = os.environ.get("SYNC_GMSCOMPAT", "true") == "true"
 SELF_REPO = os.environ["GITHUB_REPOSITORY"]
 LABEL = "sync-conflict"
 
-# Forks whose parent is not LineageOS, from extra-repos.xml:
-# {repo: {our branch: parent branch}}.
-EXTRA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "extra-repos.xml")
+# The only list of forks to sync: {repo: {our branch: parent branch}}.
+REPOS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "repos.xml")
 
 
-def load_extra(path=EXTRA_FILE):
-    extra = {}
-    if not os.path.exists(path):
-        return extra
+def load_repos(path=REPOS_FILE):
+    repos = {}
     for p in ET.parse(path).getroot().findall("project"):
         name, branch = p.get("name", ""), p.get("revision", "")
         if not name or not branch:
@@ -50,11 +45,11 @@ def load_extra(path=EXTRA_FILE):
         repo = name.split("/", 1)[1] if name.startswith(f"{OWNER}/") else name
         branch = branch.replace("refs/heads/", "")
         up = (p.get("upstream") or branch).replace("refs/heads/", "")
-        extra.setdefault(repo, {})[branch] = up
-    return extra
+        repos.setdefault(repo, {})[branch] = up
+    return repos
 
 
-EXTRA = load_extra()
+REPOS = load_repos()
 
 FORK_TOKEN = os.environ["FORK_SYNC_TOKEN"]
 ISSUE_TOKEN = os.environ["GITHUB_TOKEN"]
@@ -99,38 +94,14 @@ def manifest_file(path, ref=BRANCH):
     return base64.b64decode(js["content"]).decode()
 
 
-def collect_projects():
-    files = ["default.xml"]
-    st, listing = api("GET", f"repos/{MANIFEST_REPO}/contents/snippets?ref={BRANCH}")
-    if st == 200:
-        files += [f["path"] for f in listing if f["name"].endswith(".xml")]
-    projects, default_rev, aosp_tag = {}, BRANCH, None
-    for f in files:
-        text = manifest_file(f)
-        if not text:
-            continue
-        root = ET.fromstring(text)
-        d = root.find("default")
-        if d is not None and f == "default.xml":
-            default_rev = d.get("revision", BRANCH).replace("refs/heads/", "")
-        for rem in root.findall("remote"):
-            if rem.get("name") == "aosp" and rem.get("revision"):
-                aosp_tag = rem.get("revision").replace("refs/tags/", "")
-        for p in root.findall("project"):
-            name = p.get("name", "")
-            if not name.startswith(f"{OWNER}/"):
-                continue
-            repo = name.split("/", 1)[1]
-            rev = (p.get("revision") or default_rev).replace("refs/heads/", "")
-            projects.setdefault(repo, set()).add(rev)
-    # projects that exist only on the gmscompat manifest branch
-    text = manifest_file("default.xml", GMS_BRANCH)
-    if text:
-        for p in ET.fromstring(text).findall("project"):
-            name = p.get("name", "")
-            if name.startswith(f"{OWNER}/") and GMS_BRANCH in (p.get("revision") or ""):
-                projects.setdefault(name.split("/", 1)[1], set()).add(GMS_BRANCH)
-    return projects, aosp_tag
+def manifest_aosp_tag():
+    text = manifest_file("default.xml")
+    if not text:
+        return None
+    for rem in ET.fromstring(text).findall("remote"):
+        if rem.get("name") == "aosp" and rem.get("revision"):
+            return rem.get("revision").replace("refs/tags/", "")
+    return None
 
 
 def upstream_aosp_tag():
@@ -346,41 +317,28 @@ def sync_gmscompat(repo):
 
 
 def main():
-    projects, our_tag = collect_projects()
-    for repo, branches in EXTRA.items():  # also those not in the manifest
-        projects.setdefault(repo, set()).update(branches)
-    rows, failed, parents = [], False, {}
+    rows, failed, aosp_forks = [], False, []
 
-    for repo in sorted(projects):
+    for repo in sorted(REPOS):
         st, info = api("GET", f"repos/{OWNER}/{repo}")
         if st != 200:
             rows.append((repo, "-", "error", f"repo lookup {st}"))
             failed = True
             continue
         parent = (info.get("parent") or {}).get("full_name")
-        parents[repo] = parent
         st, _ = api("GET", f"repos/{OWNER}/{repo}/branches/{GMS_BRANCH}")
         has_gms = st == 200
+        if has_gms and not parent:
+            aosp_forks.append(repo)
 
-        for branch in sorted(projects[repo]):
-            if branch == GMS_BRANCH:
+        for branch, up_branch in sorted(REPOS[repo].items()):
+            if not parent:
+                rows.append((repo, branch, "skipped", "not a fork (no parent)"))
                 continue
-            up_branch = EXTRA.get(repo, {}).get(branch)
-            if up_branch and parent:
-                if up_branch == branch:
-                    res, note = sync_upstream(repo, parent, branch)
-                else:
-                    res, note = sync_from_parent_branch(repo, parent, up_branch, branch)
-                rows.append((repo, branch, res, note))
-                failed |= res in ("CONFLICT", "error")
-                continue
-            if not parent or not parent.startswith(f"{UPSTREAM_OWNER}/"):
-                rows.append((repo, branch, "skipped", f"parent: {parent or 'none'}"))
-                continue
-            if branch != BRANCH:
-                rows.append((repo, branch, "skipped", "not the sync branch"))
-                continue
-            res, note = sync_upstream(repo, parent, branch)
+            if up_branch == branch:
+                res, note = sync_upstream(repo, parent, branch)
+            else:
+                res, note = sync_from_parent_branch(repo, parent, up_branch, branch)
             rows.append((repo, branch, res, note))
             failed |= res in ("CONFLICT", "error")
 
@@ -391,16 +349,14 @@ def main():
 
     # AOSP tag watch (AOSP-based gmscompat forks have no GitHub parent)
     up_tag = upstream_aosp_tag()
-    aosp_forks = [
-        r for r in projects if GMS_BRANCH in projects[r] and not parents.get(r)
-    ]
+    our_tag = manifest_aosp_tag()
     tag_title = "AOSP tag changed: rebase AOSP-based gmscompat forks"
     if up_tag and our_tag and up_tag != our_tag:
         report_problem(
             tag_title,
             f"LineageOS now pins `{up_tag}`, our manifest pins `{our_tag}`.\n\n"
             "Merge the new tag into `gmscompat` of: "
-            + ", ".join(f"`{r}`" for r in sorted(aosp_forks)),
+            + (", ".join(f"`{r}`" for r in sorted(aosp_forks)) or "(none in repos.xml)"),
         )
         rows.append(("AOSP tag", "-", "CHANGED", f"{our_tag} → {up_tag}"))
     elif up_tag and our_tag:
