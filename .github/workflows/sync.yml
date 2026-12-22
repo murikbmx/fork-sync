@@ -1,21 +1,19 @@
-name: Fork sync
+name: Fork sync (GrapheneOS)
 
+# GitHub only runs schedules from the default branch, so this branch is started
+# by hand (or from main):
+#   gh workflow run sync.yml -R murikbmx/fork-sync --ref graphene
 on:
-  schedule:
-    - cron: "17 3 * * *"   # daily 03:17 UTC
-  push:
-    branches: [main]
-    paths: [repos.xml]
   workflow_dispatch:
     inputs:
       dry_run:
         description: "Only report, change nothing"
         type: boolean
         default: false
-      gmscompat:
-        description: "Also merge lineage-24.0 into gmscompat branches"
+      check_token:
+        description: "Only check that the token can write to the forks"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +21,7 @@ permissions:
   actions: write
 
 concurrency:
-  group: fork-sync
+  group: fork-sync-graphene
   cancel-in-progress: false
 
 jobs:
@@ -42,13 +40,6 @@ jobs:
         env:
           FORK_SYNC_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
-          SYNC_GMSCOMPAT: ${{ github.event_name != 'workflow_dispatch' || inputs.gmscompat }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          CHECK_TOKEN: ${{ inputs.check_token || false }}
         run: python3 sync.py
-
-      # GitHub disables cron workflows after 60 days without repo activity.
-      - name: Keep schedule alive
-        if: always() && github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/sync.yml/enable" || true

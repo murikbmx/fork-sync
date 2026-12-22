@@ -1,18 +1,40 @@
-# fork-sync
+# fork-sync: GrapheneOS
 
-Daily GitHub Actions job that keeps the murikbmx forks up to date.
+Keeps the forks of my GrapheneOS build (Pixel 8) up to date. The LineageOS forks are handled by the `main` branch.
 
-- **`repos.xml` is the only list of forks** the job touches. One line per fork:
-  ```xml
-  <project name="murikbmx/android_art" revision="lineage-24.0" />
-  <project name="murikbmx/android_kernel_xiaomi_sm8150" revision="17.0-ksu" upstream="17.0" />
-  ```
-  `revision` is our branch, `upstream` the parent branch (omit when it has the same name). The parent repo is the fork's parent on GitHub.
-- Same branch name: `merge-upstream` (merge or fast-forward, never force).
-- Different name: the parent branch is merged into ours on the server, via a temporary `fork-sync/*` branch.
-- Forks with a `LineageOS/*` parent and a `gmscompat` branch: `lineage-24.0` is merged into `gmscompat`.
-- Watches the AOSP tag that LineageOS pins vs. the `murikbmx/android` manifest; when it changes, AOSP-based gmscompat forks need a manual merge.
-- Conflicts open an issue labelled `sync-conflict` (one per problem, commented on repeat, closed automatically when the sync succeeds again).
+- **`repos.xml`** lists the forks, their place in the source tree and how each one is updated.
+- `sync="release"`: the latest stable GrapheneOS release tag is merged into our branch `17-qpr2-murikbmx`. Never forced.
+- When all of them have the release, [`platform_manifest`](https://github.com/murikbmx/platform_manifest/tree/17-qpr2-murikbmx) is regenerated for it. After a conflict it stays on the previous release.
+- Conflicts open an issue labelled `sync-conflict`, closed automatically once the sync succeeds.
+- `sync="manual"` forks and the kernel sources (`kernel_pixel`, `kernel_common-6.18`) are not touched: GrapheneOS rewrites the kernel history, so our commits have to be moved by hand.
 
-Runs daily, on every push to `main` that changes `repos.xml`, and manually: Actions → Fork sync → Run workflow (optional dry run), or `gh workflow run sync.yml -R murikbmx/fork-sync -f dry_run=true`.
-Secret `FORK_SYNC_TOKEN`: fine-grained PAT, Contents read/write on the forks.
+Run it:
+
+```
+gh workflow run sync.yml -R murikbmx/fork-sync --ref graphene                      # sync
+gh workflow run sync.yml -R murikbmx/fork-sync --ref graphene -f dry_run=true      # only report
+gh workflow run sync.yml -R murikbmx/fork-sync --ref graphene -f check_token=true  # test the token
+```
+
+`FORK_SYNC_TOKEN` needs Contents read/write on the forks in `repos.xml` and on `platform_manifest`.
+
+## Как обновить сборку
+
+1. Запустить синхронизацию (команда выше) и посмотреть, нет ли issue `sync-conflict`. Конфликт исправить по инструкции в issue и запустить ещё раз.
+2. На компьютере, в дереве исходников:
+   ```
+   repo sync -j8
+   yarn install --cwd vendor/adevtool
+   source build/envsetup.sh
+   adevtool generate-all -d shiba
+   lunch shiba cur user
+   m target-files-package otatools-package
+   ```
+3. Подготовить и подписать релиз:
+   ```
+   script/finalize.sh
+   script/generate-release.sh shiba НОМЕР_СБОРКИ
+   ```
+4. Установить `shiba-ota_update-НОМЕР.zip` через recovery (`adb sideload`), данные сохраняются.
+
+Ядро: перенести наши коммиты на новую ветку GrapheneOS в `kernel_common-6.18` и `kernel_pixel`, собрать `./build_shusky.sh`, положить результат в `device_google_pixel-kernels_6.18`.

@@ -1,59 +1,34 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  The only list of forks the sync job touches. Each is synced from its
-  GitHub parent (the fork's parent repo on GitHub).
+  Forks used by the GrapheneOS build (Pixel 8). The manifest of the build,
+  murikbmx/platform_manifest, is generated from this list.
     name      fork (murikbmx/<repo>)
+    path      where the project goes in the source tree
     revision  our branch
-    upstream  parent branch; omit when it has the same name
-  Same name      -> GitHub "sync fork" (merge-upstream).
-  Different name -> parent branch is merged into ours (merge commit, never force).
-  Forks with a LineageOS parent and a gmscompat branch also get
-  lineage-24.0 merged into gmscompat.
+    sync      release        merge every new GrapheneOS release tag into our branch
+              branch:<name>  merge this branch of the parent repo
+              manual         never touched by the job
+  Other attributes (groups, clone-depth) are kept from the GrapheneOS manifest.
 -->
-<manifest>
+<manifest upstream="GrapheneOS/platform_manifest" fork="murikbmx/platform_manifest" revision="17-qpr2-murikbmx">
 
-  <!-- LineageOS -->
-  <project name="murikbmx/android" revision="lineage-24.0" />
-  <project name="murikbmx/android_art" revision="lineage-24.0" />
-  <project name="murikbmx/android_bionic" revision="lineage-24.0" />
-  <project name="murikbmx/android_bootable_recovery" revision="lineage-24.0" />
-  <project name="murikbmx/android_build" revision="lineage-24.0" />
-  <project name="murikbmx/android_build_soong" revision="lineage-24.0" />
-  <project name="murikbmx/android_device_google_shusky" revision="lineage-24.0" />
-  <project name="murikbmx/android_device_google_zuma" revision="lineage-24.0" />
-  <project name="murikbmx/android_device_lineage_sepolicy" revision="lineage-24.0" />
-  <project name="murikbmx/android_external_google-fonts_google-sans-flex" revision="lineage-24.0" />
-  <project name="murikbmx/android_frameworks_av" revision="lineage-24.0" />
-  <project name="murikbmx/android_frameworks_base" revision="lineage-24.0" />
-  <project name="murikbmx/android_frameworks_native" revision="lineage-24.0" />
-  <project name="murikbmx/android_frameworks_opt_telephony" revision="lineage-24.0" />
-  <project name="murikbmx/android_hardware_lineage_interfaces" revision="lineage-24.0" />
-  <project name="murikbmx/android_lineage-sdk" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_apps_Contacts" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_apps_Dialer" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_apps_Launcher3" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_apps_LineageParts" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_apps_Messaging" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_apps_Settings" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_apps_ThemePicker" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_inputmethods_LatinIME" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_modules_Bluetooth" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_modules_Connectivity" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_modules_Nfc" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_modules_Permission" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_modules_Wifi" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_overlays_Lineage" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_providers_DownloadProvider" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_providers_TelephonyProvider" revision="lineage-24.0" />
-  <project name="murikbmx/android_packages_services_Telecomm" revision="lineage-24.0" />
-  <project name="murikbmx/android_system_sepolicy" revision="lineage-24.0" />
-  <project name="murikbmx/android_vendor_lineage" revision="lineage-24.0" />
+  <!-- GrapheneOS forks -->
+  <project name="murikbmx/adevtool" path="vendor/adevtool" revision="17-qpr2-murikbmx" sync="release" />
+  <project name="murikbmx/platform_frameworks_base" path="frameworks/base" revision="17-qpr2-murikbmx" sync="release" />
+  <project name="murikbmx/platform_packages_apps_Contacts" path="packages/apps/Contacts" revision="17-qpr2-murikbmx" sync="release" />
+  <project name="murikbmx/platform_packages_apps_Dialer" path="packages/apps/Dialer" revision="17-qpr2-murikbmx" sync="release" />
+  <project name="murikbmx/platform_packages_apps_Launcher3" path="packages/apps/Launcher3" revision="17-qpr2-murikbmx" sync="release" />
+  <project name="murikbmx/platform_packages_apps_Settings" path="packages/apps/Settings" revision="17-qpr2-murikbmx" sync="release" />
+  <project name="murikbmx/platform_packages_apps_ThemePicker" path="packages/apps/ThemePicker" revision="17-qpr2-murikbmx" sync="release" />
 
-  <!-- other parents -->
-  <project name="murikbmx/android_device_xiaomi_nabu" revision="lineage-24.0" />
-  <project name="murikbmx/android_vendor_bcr" revision="17.0" />
-  <project name="murikbmx/android_vendor_partner_gms" revision="master" />
-  <project name="murikbmx/android_kernel_xiaomi_sm8150" revision="17.0-ksu" upstream="17.0" />
-  <project name="murikbmx/android_packages_apps_ColumbusService" revision="lineage-24.0" upstream="17.0" />
+  <!-- our own kernel binaries: replaced by hand after a kernel build -->
+  <project name="murikbmx/device_google_pixel-kernels_6.18" path="device/google/pixel-kernels/6.18" revision="17-qpr2-murikbmx" sync="manual" />
+
+  <!-- not part of GrapheneOS -->
+  <project name="murikbmx/vendor_murikbmx" path="vendor/murikbmx" revision="17-qpr2-murikbmx" sync="manual" />
+  <project name="murikbmx/android_vendor_bcr" path="vendor/bcr" revision="17-qpr2-murikbmx" sync="branch:17.0" />
+  <project name="murikbmx/android_packages_apps_Weather" path="packages/apps/Weather" revision="17-qpr2-murikbmx" sync="manual" />
+  <project name="murikbmx/android_packages_apps_ColumbusService" path="packages/apps/ColumbusService" revision="17-qpr2-murikbmx" sync="manual" />
+  <project name="murikbmx/android_external_google-fonts_google-sans-flex" path="external/google-fonts/google-sans-flex" revision="17-qpr2-murikbmx" sync="manual" />
 
 </manifest>

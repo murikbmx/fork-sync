@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Keep the murikbmx forks listed in repos.xml in sync with their parents.
+"""Keep the forks of the GrapheneOS build up to date (see repos.xml).
 
-1. repos.xml is the only list of forks: <project name revision [upstream]>.
-   Same branch name as the parent: merge-upstream (merge / fast-forward,
-   never force). Different name: the parent branch is merged into ours
-   server-side via a temporary branch.
-2. Forks with a LineageOS parent and a `gmscompat` branch: lineage-24.0 is
-   merged into it (server-side merge, 409 on conflict).
-3. Watches the AOSP tag LineageOS pins vs. the one in the murikbmx/android
-   manifest; when it changes, AOSP-based gmscompat forks need a manual merge.
-4. One issue per problem (label `sync-conflict`), updated on repeat,
-   closed automatically once the problem is gone. Job summary table.
+1. sync="release": the latest stable GrapheneOS release tag is merged into our
+   branch, server-side and never forced. The history of the GrapheneOS forks is
+   linear between releases, so only our own changes can conflict.
+2. sync="branch:<name>": that branch of the parent repo is merged.
+3. When every release fork has the new release, our platform_manifest is
+   regenerated from the GrapheneOS manifest of that release (manifest.py).
+   After a conflict it stays on the old release, so it never mixes the two.
+4. One issue per problem (label `sync-conflict`), updated on repeat, closed
+   automatically once the problem is gone.
 """
 import base64
 import json
@@ -20,36 +19,17 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import xml.etree.ElementTree as ET
+
+import manifest
 
 OWNER = "murikbmx"
-MANIFEST_REPO = f"{OWNER}/android"
-BRANCH = os.environ.get("SYNC_BRANCH", "lineage-24.0")
-GMS_BRANCH = "gmscompat"
-UPSTREAM_OWNER = "LineageOS"
 DRY_RUN = os.environ.get("DRY_RUN", "false") == "true"
-DO_GMS = os.environ.get("SYNC_GMSCOMPAT", "true") == "true"
+CHECK_TOKEN = os.environ.get("CHECK_TOKEN", "false") == "true"
 SELF_REPO = os.environ["GITHUB_REPOSITORY"]
 LABEL = "sync-conflict"
-
-# The only list of forks to sync: {repo: {our branch: parent branch}}.
-REPOS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "repos.xml")
-
-
-def load_repos(path=REPOS_FILE):
-    repos = {}
-    for p in ET.parse(path).getroot().findall("project"):
-        name, branch = p.get("name", ""), p.get("revision", "")
-        if not name or not branch:
-            sys.exit(f"{path}: <project> needs name and revision: {ET.tostring(p).decode().strip()}")
-        repo = name.split("/", 1)[1] if name.startswith(f"{OWNER}/") else name
-        branch = branch.replace("refs/heads/", "")
-        up = (p.get("upstream") or branch).replace("refs/heads/", "")
-        repos.setdefault(repo, {})[branch] = up
-    return repos
-
-
-REPOS = load_repos()
+RELEASE_URL = "https://releases.grapheneos.org/shiba-stable"
+# More new commits than this is a move to another Android version: do it by hand.
+MAX_PENDING = 2000
 
 FORK_TOKEN = os.environ["FORK_SYNC_TOKEN"]
 ISSUE_TOKEN = os.environ["GITHUB_TOKEN"]
@@ -85,37 +65,6 @@ def api(method, path, token=FORK_TOKEN, body=None, ok=(200, 201, 204)):
         except urllib.error.URLError:
             time.sleep(10 * (attempt + 1))
     return 599, {"message": "network error after retries"}
-
-
-def manifest_file(path, ref=BRANCH):
-    st, js = api("GET", f"repos/{MANIFEST_REPO}/contents/{path}?ref={ref}")
-    if st != 200:
-        return None
-    return base64.b64decode(js["content"]).decode()
-
-
-def manifest_aosp_tag():
-    text = manifest_file("default.xml")
-    if not text:
-        return None
-    for rem in ET.fromstring(text).findall("remote"):
-        if rem.get("name") == "aosp" and rem.get("revision"):
-            return rem.get("revision").replace("refs/tags/", "")
-    return None
-
-
-def upstream_aosp_tag():
-    st, js = api(
-        "GET", f"repos/{UPSTREAM_OWNER}/android/contents/default.xml?ref={BRANCH}"
-    )
-    if st != 200:
-        return None
-    m = re.search(
-        r'name="aosp".*?revision="refs/tags/([^"]+)"',
-        base64.b64decode(js["content"]).decode(),
-        re.S,
-    )
-    return m.group(1) if m else None
 
 
 # ---------------------------------------------------------------- issues
@@ -189,195 +138,145 @@ def compare(repo, base, head):
     return js if st == 200 else None
 
 
-def sync_upstream(repo, parent, branch):
-    title = f"{repo}: {branch} conflicts with {parent}"
-    if DRY_RUN:
-        st, js = api(
-            "GET",
-            f"repos/{parent}/compare/{branch}...{OWNER}:{repo}:{branch}",
-        )
-        if st != 200:
-            return "error", js.get("message", st)
-        return ("dry-run", f"behind by {js['behind_by']}")
-    st, js = api(
-        "POST", f"repos/{OWNER}/{repo}/merge-upstream", body={"branch": branch}
-    )
-    if st == 200:
-        resolve_problem(title)
-        kind = js.get("merge_type", "none")
-        return ("up to date" if kind == "none" else kind), js.get("message", "")
-    if st == 409:
-        po, pr = parent.split("/")
-        cmp = compare(repo, branch, f"{po}:{pr}:{branch}")
-        behind = cmp["ahead_by"] if cmp else "?"
-        report_problem(
-            title,
-            f"`merge-upstream` returned a conflict for `{OWNER}/{repo}` "
-            f"branch `{branch}` ({behind} upstream commits not merged).\n\n"
-            "Resolve locally:\n```\n"
-            f"git fetch https://github.com/{parent} {branch}\n"
-            "git merge FETCH_HEAD   # fix conflicts\n"
-            f"git push github HEAD:{branch}\n```",
-        )
-        return "CONFLICT", f"{behind} commits pending"
-    return "error", f"{st} {js.get('message', '')}"
+def latest_release():
+    with urllib.request.urlopen(RELEASE_URL, timeout=60) as r:
+        tag = r.read().decode().split()[0]
+    if not re.fullmatch(r"\d{10}", tag):
+        raise ValueError(f"unexpected release: {tag!r}")
+    return tag
 
 
-def sync_from_parent_branch(repo, parent, up_branch, branch):
-    """Merge parent's `up_branch` into our `branch` (names differ, so
-    merge-upstream can't be used). The parent commit is reachable from the
-    fork network, so it is pinned by a temporary branch and merged server-side."""
-    title = f"{repo}: {branch} conflicts with {parent}:{up_branch}"
-    po, pr = parent.split("/")
-    cmp = compare(repo, branch, f"{po}:{pr}:{up_branch}")
+def merge_ref(repo, parent, ref, branch):
+    """Merge a tag or branch of `parent` into our `branch`. The commit is
+    pinned in the fork by a temporary branch and merged server-side."""
+    title = f"[graphene] {repo}: conflict with {parent}"
+    st, js = api("GET", f"repos/{parent}/commits/{ref}")
+    if st != 200:
+        return "error", f"{parent} {ref}: {st} {js.get('message', '')}"
+    sha = js["sha"]
+    cmp = compare(repo, branch, sha)
     if cmp is None:
-        return "error", f"compare with {parent}:{up_branch} failed"
+        return "error", f"compare {branch}...{sha[:12]} failed"
     pending = cmp["ahead_by"]
     if pending == 0:
         resolve_problem(title)
-        return "up to date", f"from {up_branch}"
+        return "up to date", ref
+    if pending > MAX_PENDING:
+        report_problem(title, f"{pending} new commits in `{ref}`: probably a new "
+                              "Android version, port the changes by hand.")
+        return "CONFLICT", f"{pending} commits in {ref}, by hand"
     if DRY_RUN:
-        return "dry-run", f"behind {up_branch} by {pending}"
-    st, js = api("GET", f"repos/{parent}/branches/{up_branch}")
-    if st != 200:
-        return "error", f"{parent}:{up_branch} lookup {st}"
-    sha = js["commit"]["sha"]
-    tmp = f"fork-sync/{up_branch}"
-    st, js = api(
-        "POST", f"repos/{OWNER}/{repo}/git/refs",
-        body={"ref": f"refs/heads/{tmp}", "sha": sha},
-    )
+        return "dry-run", f"{pending} commits from {ref}"
+    tmp = f"fork-sync/{ref}"
+    st, js = api("POST", f"repos/{OWNER}/{repo}/git/refs",
+                 body={"ref": f"refs/heads/{tmp}", "sha": sha})
     if st == 422:  # left over from an interrupted run
-        st, js = api(
-            "PATCH", f"repos/{OWNER}/{repo}/git/refs/heads/{tmp}",
-            body={"sha": sha, "force": True},
-        )
+        st, js = api("PATCH", f"repos/{OWNER}/{repo}/git/refs/heads/{tmp}",
+                     body={"sha": sha, "force": True})
     if st not in (200, 201):
-        return "error", f"temp branch {st} {js.get('message', '')}"
+        return "error", f"temp branch: {st} {js.get('message', '')}"
     try:
-        st, js = api(
-            "POST", f"repos/{OWNER}/{repo}/merges",
-            body={
-                "base": branch,
-                "head": tmp,
-                "commit_message": f"Merge {parent} {up_branch} into {branch}",
-            },
-        )
+        st, js = api("POST", f"repos/{OWNER}/{repo}/merges",
+                     body={"base": branch, "head": tmp,
+                           "commit_message": f"Merge {parent} {ref} into {branch}"})
     finally:
         api("DELETE", f"repos/{OWNER}/{repo}/git/refs/heads/{tmp}")
     if st in (201, 204):
         resolve_problem(title)
-        return "merge", f"{pending} commits from {up_branch}"
+        return "merged", f"{pending} commits from {ref}"
     if st == 409:
         report_problem(
             title,
-            f"Merging `{parent}` branch `{up_branch}` into `{OWNER}/{repo}` "
-            f"branch `{branch}` conflicts ({pending} commits).\n\n```\n"
-            f"git fetch https://github.com/{parent} {up_branch}\n"
+            f"Merging `{ref}` of `{parent}` into `{OWNER}/{repo}` branch `{branch}` "
+            f"conflicts ({pending} commits).\n\n```\n"
+            f"git fetch https://github.com/{parent} {ref}\n"
             "git merge FETCH_HEAD   # fix conflicts\n"
-            f"git push github HEAD:{branch}\n```",
-        )
-        return "CONFLICT", f"{pending} commits pending"
-    return "error", f"{st} {js.get('message', '')}"
+            f"git push https://github.com/{OWNER}/{repo} HEAD:{branch}\n```\n"
+            "The manifest stays on the previous release until this is fixed.")
+        return "CONFLICT", f"{pending} commits from {ref}"
+    return "error", f"merge: {st} {js.get('message', '')}"
 
 
-def sync_gmscompat(repo):
-    title = f"{repo}: {BRANCH} → {GMS_BRANCH} merge conflict"
-    cmp = compare(repo, GMS_BRANCH, BRANCH)
-    if cmp is None:
-        return "error", "compare failed"
-    if cmp["ahead_by"] == 0:
-        resolve_problem(title)
-        return "up to date", ""
+def get_file(repo, path, ref):
+    st, js = api("GET", f"repos/{repo}/contents/{path}?ref={ref}")
+    if st != 200:
+        raise RuntimeError(f"{repo}/{path}@{ref}: {st} {js.get('message', '')}")
+    return base64.b64decode(js["content"]).decode(), js["sha"]
+
+
+def update_manifest(tag, conf, projects):
+    upstream, _ = get_file(conf["upstream"], "default.xml", f"refs/tags/{tag}")
+    text = manifest.generate(upstream, conf, projects)
+    current, sha = get_file(conf["fork"], "default.xml", conf["revision"])
+    if text == current:
+        return "up to date", tag
     if DRY_RUN:
-        return "dry-run", f"{cmp['ahead_by']} commits to merge"
-    st, js = api(
-        "POST",
-        f"repos/{OWNER}/{repo}/merges",
-        body={
-            "base": GMS_BRANCH,
-            "head": BRANCH,
-            "commit_message": f"Merge branch '{BRANCH}' into {GMS_BRANCH}",
-        },
-    )
-    if st in (201, 204):
-        resolve_problem(title)
-        return "merged", f"{cmp['ahead_by']} commits"
-    if st == 409:
-        report_problem(
-            title,
-            f"Merging `{BRANCH}` into `{GMS_BRANCH}` of `{OWNER}/{repo}` "
-            f"conflicts ({cmp['ahead_by']} commits).\n\n```\n"
-            f"git checkout {GMS_BRANCH}\n"
-            f"git merge github/{BRANCH}   # fix conflicts\n"
-            f"git push github HEAD:{GMS_BRANCH}\n```",
-        )
-        return "CONFLICT", f"{cmp['ahead_by']} commits pending"
-    return "error", f"{st} {js.get('message', '')}"
+        return "dry-run", f"would move to {tag}"
+    st, js = api("PUT", f"repos/{conf['fork']}/contents/default.xml",
+                 body={"message": f"{tag}: Use murikbmx forks for modified projects",
+                       "content": base64.b64encode(text.encode()).decode(),
+                       "sha": sha, "branch": conf["revision"]})
+    if st not in (200, 201):
+        return "error", f"{st} {js.get('message', '')}"
+    return "merged", f"now {tag}"
+
+
+def check_token(repo, branch):
+    """Create and delete a temporary branch: does the token have write access?"""
+    st, js = api("GET", f"repos/{OWNER}/{repo}/git/ref/heads/{branch}")
+    if st != 200:
+        return "error", f"{branch}: {st} {js.get('message', '')}"
+    st, js = api("POST", f"repos/{OWNER}/{repo}/git/refs",
+                 body={"ref": "refs/heads/fork-sync/token-check", "sha": js["object"]["sha"]})
+    if st != 201:
+        return "error", f"no write access: {st} {js.get('message', '')}"
+    api("DELETE", f"repos/{OWNER}/{repo}/git/refs/heads/fork-sync/token-check")
+    return "up to date", "write access"
 
 
 def main():
-    rows, failed, aosp_forks = [], False, []
-
-    for repo in sorted(REPOS):
-        st, info = api("GET", f"repos/{OWNER}/{repo}")
-        if st != 200:
-            rows.append((repo, "-", "error", f"repo lookup {st}"))
-            failed = True
-            continue
-        parent = (info.get("parent") or {}).get("full_name")
-        st, _ = api("GET", f"repos/{OWNER}/{repo}/branches/{GMS_BRANCH}")
-        has_gms = st == 200
-        if has_gms and not parent:
-            aosp_forks.append(repo)
-
-        for branch, up_branch in sorted(REPOS[repo].items()):
-            if not parent:
-                rows.append((repo, branch, "skipped", "not a fork (no parent)"))
-                continue
-            if up_branch == branch:
-                res, note = sync_upstream(repo, parent, branch)
-            else:
-                res, note = sync_from_parent_branch(repo, parent, up_branch, branch)
+    conf, projects = manifest.load()
+    rows, failed = [], False
+    fork = conf["fork"].split("/", 1)[1]
+    if CHECK_TOKEN:
+        targets = [(p["name"], p["revision"]) for p in projects if p["sync"] != "manual"]
+        for repo, branch in targets + [(fork, conf["revision"])]:
+            res, note = check_token(repo, branch)
             rows.append((repo, branch, res, note))
-            failed |= res in ("CONFLICT", "error")
+            failed |= res == "error"
+    else:
+        tag = latest_release()
+        release_ok = True
+        for p in projects:
+            repo, branch, sync = p["name"], p["revision"], p["sync"]
+            if sync == "manual":
+                continue
+            st, info = api("GET", f"repos/{OWNER}/{repo}")
+            parent = (info.get("parent") or {}).get("full_name") if st == 200 else None
+            if not parent:
+                res, note = "error", f"repo lookup {st}, or not a fork"
+            else:
+                ref = tag if sync == "release" else sync.split(":", 1)[1]
+                res, note = merge_ref(repo, parent, ref, branch)
+            rows.append((repo, branch, res, note))
+            if res in ("CONFLICT", "error"):
+                failed = True
+                release_ok &= sync != "release"
+        if release_ok:
+            res, note = update_manifest(tag, conf, projects)
+        else:
+            res, note = "skipped", f"not all forks have {tag}"
+        rows.append((fork, conf["revision"], res, note))
+        failed |= res == "error"
 
-        if has_gms and DO_GMS and parent and parent.startswith(f"{UPSTREAM_OWNER}/"):
-            res, note = sync_gmscompat(repo)
-            rows.append((repo, f"{BRANCH}→{GMS_BRANCH}", res, note))
-            failed |= res in ("CONFLICT", "error")
-
-    # AOSP tag watch (AOSP-based gmscompat forks have no GitHub parent)
-    up_tag = upstream_aosp_tag()
-    our_tag = manifest_aosp_tag()
-    tag_title = "AOSP tag changed: rebase AOSP-based gmscompat forks"
-    if up_tag and our_tag and up_tag != our_tag:
-        report_problem(
-            tag_title,
-            f"LineageOS now pins `{up_tag}`, our manifest pins `{our_tag}`.\n\n"
-            "Merge the new tag into `gmscompat` of: "
-            + (", ".join(f"`{r}`" for r in sorted(aosp_forks)) or "(none in repos.xml)"),
-        )
-        rows.append(("AOSP tag", "-", "CHANGED", f"{our_tag} → {up_tag}"))
-    elif up_tag and our_tag:
-        resolve_problem(tag_title)
-        rows.append(("AOSP tag", "-", "up to date", up_tag))
-
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    lines = [
-        f"### Fork sync {'(dry run)' if DRY_RUN else ''}",
-        "",
-        "| Repo | Branch | Result | Note |",
-        "|---|---|---|---|",
-    ]
-    order = {"CONFLICT": 0, "error": 0, "CHANGED": 1, "merged": 2,
-             "merge": 2, "fast-forward": 2, "dry-run": 3}
-    for r in sorted(rows, key=lambda x: (order.get(x[2], 5), x[0])):
-        lines.append("| " + " | ".join(str(c) for c in r) + " |")
+    mode = "(token check)" if CHECK_TOKEN else "(dry run)" if DRY_RUN else ""
+    lines = [f"### GrapheneOS fork sync {mode}", "",
+             "| Repo | Branch | Result | Note |", "|---|---|---|---|"]
+    lines += ["| " + " | ".join(map(str, r)) + " |" for r in rows]
     text = "\n".join(lines)
     print(text)
-    if summary:
-        with open(summary, "a") as fh:
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
             fh.write(text + "\n")
     return 1 if failed else 0
 
