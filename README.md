@@ -21,20 +21,7 @@ gh workflow run sync.yml -R murikbmx/fork-sync --ref graphene -f check_token=tru
 ## Как обновить сборку
 
 1. Запустить синхронизацию (команда выше) и посмотреть, нет ли issue `sync-conflict`. Конфликт исправить по инструкции в issue и запустить ещё раз.
-2. На компьютере, в дереве исходников:
-   ```
-   repo sync -j8
-   yarn install --cwd vendor/adevtool
-   source build/envsetup.sh
-   adevtool generate-all -d shiba
-   lunch shiba cur user
-   m target-files-package otatools-package
-   ```
-3. Подготовить и подписать релиз:
-   ```
-   script/finalize.sh
-   script/generate-release.sh shiba НОМЕР_СБОРКИ
-   ```
-4. Установить `shiba-ota_update-НОМЕР.zip` через recovery (`adb sideload`), данные сохраняются.
+2. На компьютере запустить [`build_release.sh`](https://github.com/murikbmx/vendor_murikbmx/blob/17-qpr2-murikbmx/build_release.sh): `repo sync`, adevtool, сборка, подпись, проверка. Готовые файлы и инструкция окажутся в `/mnt/build/graphene-releases/НОМЕР`.
+3. Установить `shiba-ota_update-НОМЕР.zip` через recovery (`adb sideload`), данные сохраняются.
 
 Ядро: перенести наши коммиты на новую ветку GrapheneOS в `kernel_common-6.18` и `kernel_pixel`, собрать `./build_shusky.sh`, положить результат в `device_google_pixel-kernels_6.18`.
