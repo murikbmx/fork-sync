@@ -20,7 +20,6 @@
   <project name="murikbmx/platform_packages_apps_Launcher3" path="packages/apps/Launcher3" revision="17-qpr2-murikbmx" sync="release" />
   <project name="murikbmx/platform_packages_apps_Settings" path="packages/apps/Settings" revision="17-qpr2-murikbmx" sync="release" />
   <project name="murikbmx/platform_packages_apps_ThemePicker" path="packages/apps/ThemePicker" revision="17-qpr2-murikbmx" sync="release" />
-  <project name="murikbmx/platform_frameworks_native" path="frameworks/native" revision="17-qpr2-murikbmx" sync="release" />
   <project name="murikbmx/platform_packages_apps_GmsCompat" path="packages/apps/GmsCompat" revision="17-qpr2-murikbmx" sync="release" />
   <project name="murikbmx/platform_packages_apps_LogViewer" path="packages/apps/LogViewer" revision="17-qpr2-murikbmx" sync="release" />
   <project name="murikbmx/platform_packages_apps_NetworkLocation" path="packages/apps/NetworkLocation" revision="17-qpr2-murikbmx" sync="release" />
@@ -29,7 +28,6 @@
   <project name="murikbmx/platform_packages_apps_Updater" path="packages/apps/Updater" revision="17-qpr2-murikbmx" sync="release" />
   <project name="murikbmx/platform_packages_apps_WallpaperPicker2" path="packages/apps/WallpaperPicker2" revision="17-qpr2-murikbmx" sync="release" />
   <project name="murikbmx/platform_packages_modules_Permission" path="packages/modules/Permission" revision="17-qpr2-murikbmx" sync="release" />
-  <project name="murikbmx/platform_packages_modules_Wifi" path="packages/modules/Wifi" revision="17-qpr2-murikbmx" sync="release" />
 
   <!-- LineageOS versions of the apps: GrapheneOS releases must not be merged -->
   <project name="murikbmx/platform_packages_apps_DeskClock" path="packages/apps/DeskClock" revision="17-qpr2-murikbmx" sync="manual" />
