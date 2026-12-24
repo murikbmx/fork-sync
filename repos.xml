@@ -47,6 +47,7 @@
   <project name="murikbmx/android_packages_providers_TelephonyProvider" revision="lineage-24.0" />
   <project name="murikbmx/android_packages_services_Telecomm" revision="lineage-24.0" />
   <project name="murikbmx/android_system_sepolicy" revision="lineage-24.0" />
+  <project name="murikbmx/android_system_update_engine" revision="lineage-24.0" />
   <project name="murikbmx/android_vendor_lineage" revision="lineage-24.0" />
 
   <!-- other parents -->
